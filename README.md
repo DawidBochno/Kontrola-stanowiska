@@ -32,16 +32,16 @@ i nie instaluje. Działa **bez uprawnień administratora**.
 | Definicje antywirusa | starsze niż 3 dni | zaktualizować |
 | Ochrona przed naruszeniami (Defender) | wyłączona; złośliwe oprogramowanie może wtedy wyłączyć Defendera | włączyć |
 | Zapora Windows | wyłączona dla któregoś profilu (domena / prywatny / publiczny) | włączyć (wf.msc) |
-| Aktualizacje Windows | ostatnia instalacja ponad 35 dni temu | Windows Update |
+| Aktualizacje Windows | ostatnia poprawka systemu (bez definicji antywirusa) ponad 35 dni temu | Windows Update |
 | Restart po aktualizacjach | oczekuje | uruchomić ponownie |
 | Szyfrowanie BitLocker (każdy dysk) | wyłączone, wstrzymane albo „czeka na aktywację” | włączyć, zapisać klucz w AD / Entra ID |
 | Secure Boot | wyłączony / tryb BIOS | włączyć w UEFI |
 | Kontrola konta użytkownika (UAC) | wyłączona albo bez pytania administratora | domyślny poziom |
 | Lokalni administratorzy | **zalogowany użytkownik jest administratorem** | praca na koncie bez uprawnień |
 | Konto Gość | włączone | wyłączyć |
-| Wbudowane konto Administrator | włączone bez LAPS | wyłączyć albo LAPS |
+| Wbudowane konto Administrator | włączone bez LAPS (na kontrolerze domeny tylko informacja) | wyłączyć albo LAPS |
 | Włączone konta bez wymaganego hasła | są | ustawić hasło / wyłączyć |
-| LAPS (komputery w domenie) | brak zasady Windows LAPS ani starego LAPS | objąć zasadą |
+| LAPS (komputery w domenie, bez kontrolerów) | brak zasady Windows LAPS ani starego LAPS | objąć zasadą |
 | SMB 1.0 | włączony (protokół wykorzystany przez WannaCry) | wyłączyć |
 | Windows PowerShell 2.0 | włączony (omija zabezpieczenia nowszych wersji) | wyłączyć |
 | Ochrona LSA | wyłączona (łatwiejsza kradzież haseł z pamięci) | włączyć w Izolacji rdzenia |
