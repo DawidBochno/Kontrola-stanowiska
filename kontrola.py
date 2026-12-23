@@ -46,6 +46,7 @@ WIN11 = {
     22000: ("2023-10-10", "2024-10-08"), 22621: ("2024-10-08", "2025-10-14"),
     22631: ("2025-11-11", "2026-11-10"), 26100: ("2026-10-13", "2027-10-12"),
     26200: ("2027-10-12", "2028-10-10"),
+    26300: ("2028-10-10", "2029-10-09"),
 }
 BITLOCKER = {  # System.Volume.BitLockerProtection (Eksplorator Windows)
     1: ("włączony", "OK"), 2: ("wyłączony", "UWAGA"), 3: ("szyfrowanie w toku", "INFO"),
@@ -75,6 +76,14 @@ $wp = 'HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop'
 $wu = 'HKCU:\Control Panel\Desktop'
 function Wygaszacz($n) { $v = Rejestr $wp $n; if ($null -eq $v) { $v = Rejestr $wu $n }; $v }
 $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+function Admini {
+  try { Get-LocalGroupMember -SID S-1-5-32-544 | ForEach-Object { [ordered]@{ nazwa = $_.Name } } }
+  catch {  # kontroler domeny albo osierocony SID w grupie: Get-LocalGroupMember rzuca blad
+    $g = (New-Object Security.Principal.SecurityIdentifier 'S-1-5-32-544').Translate([Security.Principal.NTAccount]).Value.Split('\')[-1]
+    ([ADSI]"WinNT://$env:COMPUTERNAME/$g,group").psbase.Invoke('Members') | ForEach-Object {
+      [ordered]@{ nazwa = ($_.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $_, $null) -replace '^WinNT://', '' -split '/' | Select-Object -Last 2) -join '\' } }
+  }
+}
 $f = [ordered]@{
   komputer = $env:COMPUTERNAME
   uzytkownik = "$env:USERDOMAIN\$env:USERNAME"
@@ -93,7 +102,7 @@ $f = [ordered]@{
     ForEach-Object { [ordered]@{ nazwa = $_.displayName; stan = [int]$_.productState } } }
   zapora = Proba { Get-NetFirewallProfile | ForEach-Object {
     [ordered]@{ profil = "$($_.Name)"; wlaczona = ("$($_.Enabled)" -eq 'True') } } }
-  aktualizacja = Czas (Proba { (New-Object -ComObject Microsoft.Update.AutoUpdate).Results.LastInstallationSuccessDate })
+  aktualizacja = Czas (Proba { Get-HotFix | ForEach-Object InstalledOn | Sort-Object | Select-Object -Last 1 })
   restart = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
             (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending')
   dyski = $dyski
@@ -105,8 +114,8 @@ $f = [ordered]@{
   uac_admin = Rejestr $pol 'ConsentPromptBehaviorAdmin'
   bezczynnosc = Rejestr $pol 'InactivityTimeoutSecs'
   wygaszacz = [ordered]@{ aktywny = Wygaszacz 'ScreenSaveActive'; haslo = Wygaszacz 'ScreenSaverIsSecure'; czas = Wygaszacz 'ScreenSaveTimeOut' }
-  admini = Proba { Get-LocalGroupMember -SID S-1-5-32-544 | ForEach-Object {
-    [ordered]@{ nazwa = $_.Name; klasa = "$($_.ObjectClass)"; zrodlo = "$($_.PrincipalSource)" } } }
+  admini = Proba { Admini }
+  kontroler = [bool]($cs.DomainRole -ge 4)
   uzytkownicy = Proba { Get-LocalUser | ForEach-Object { [ordered]@{ nazwa = $_.Name; wlaczone = $_.Enabled;
     rid = [int]($_.SID.Value.Split('-')[-1]); haslo_wymagane = $_.PasswordRequired } } }
   smb1 = Proba { [int](Get-CimInstance Win32_OptionalFeature -Filter "Name='SMB1Protocol'").InstallState }
@@ -249,7 +258,9 @@ def analizuj(f, teraz):
 
     # szyfrowanie i rozruch
     for b in lista(f.get("bitlocker")):
-        opis_bl, ocena = BITLOCKER.get(b.get("stan"), ("niedostępny (np. Windows Home)", "INFO"))
+        opis_bl, ocena = BITLOCKER.get(b.get("stan"), (
+            "brak danych (np. Windows Home albo serwer bez funkcji BitLocker)" if f.get("admin")
+            else "brak danych – sprawdź jako administrator", "INFO"))
         if b.get("ochrona") == "On":
             opis_bl, ocena = "włączony", "OK"
         elif b.get("ochrona") == "Off" and ocena == "OK":
@@ -288,9 +299,13 @@ def analizuj(f, teraz):
         dodaj("Konto Gość", "włączone" if g["wlaczone"] else "wyłączone",
               "UWAGA" if g["wlaczone"] else "OK", "Wyłącz konto Gość (lusrmgr.msc).")
     laps = any(v in (1, 2) for v in lista(f.get("laps"))) or f.get("laps_stary") == 1
+    dc = f.get("kontroler")
     if 500 in po_rid:
         a = po_rid[500]
-        if not a["wlaczone"]:
+        if dc:  # na DC to Administrator calej domeny, LAPS nim nie zarzadza
+            dodaj("Wbudowane konto Administrator", ("włączone" if a["wlaczone"] else "wyłączone")
+                  + " (konto domenowe – używaj tylko awaryjnie)", "INFO")
+        elif not a["wlaczone"]:
             dodaj("Wbudowane konto Administrator", "wyłączone", "OK")
         else:
             dodaj("Wbudowane konto Administrator", "włączone" + (" (hasło zarządzane przez LAPS)" if laps else ""),
@@ -299,7 +314,7 @@ def analizuj(f, teraz):
     if uz:
         dodaj("Włączone konta bez wymaganego hasła", ", ".join(bez_hasla) or "brak",
               "UWAGA" if bez_hasla else "OK", "Ustaw hasło albo wyłącz konto.")
-    if f.get("w_domenie"):
+    if f.get("w_domenie") and not dc:  # na DC LAPS dotyczy tylko hasla DSRM
         dodaj("LAPS (hasło lokalnego administratora)", "włączony" if laps else "brak zasady LAPS",
               "OK" if laps else "UWAGA", "Obejmij komputer zasadą Windows LAPS (GPO lub Intune).")
 
@@ -626,6 +641,15 @@ def selftest():
     assert oc["Włączone konta bez wymaganego hasła"][1] == "Gość"
     assert "jkowalska" in oc["Lokalni administratorzy"][3]
 
+    # kontroler domeny: konto 500 domenowe, bez wymogu LAPS
+    oc = {w[0]: w for w in analizuj(dict(zly, kontroler=True), teraz)}
+    assert oc["Wbudowane konto Administrator"][2] == "INFO" and "LAPS (hasło lokalnego administratora)" not in oc
+    bl = lambda adm: analizuj(dict(dobry, admin=adm, bitlocker={"dysk": "C:", "stan": 0}), teraz)
+    assert "jako administrator" in {w[0]: w for w in bl(False)}["Szyfrowanie BitLocker C:"][1]
+    assert "jako administrator" not in {w[0]: w for w in bl(True)}["Szyfrowanie BitLocker C:"][1]
+    assert koniec_wsparcia("Microsoft Windows 11 Pro", "26300") == datetime.date(2028, 10, 10)
+    assert "LastInstallationSuccessDate" not in SKRYPT_PS  # liczy definicje Defendera
+
     # antywirus innej firmy, Defender pasywny; BitLocker przez Get-BitLockerVolume
     inny = dict(dobry, defender={"wlaczony": True, "czas_rzeczywisty": False, "tryb": "Passive Mode"},
                 antywirusy=[{"nazwa": "Windows Defender", "stan": 393472}, {"nazwa": "ESET Security", "stan": 266240}],
@@ -662,6 +686,7 @@ def selftest():
         f = zbierz()
         for k in ("komputer", "system", "kompilacja", "zapora", "uzytkownicy", "dyski"):
             assert f.get(k), (k, f.get(k))
+        assert f.get("admini"), "lista administratorow (takze na DC)"
         W = analizuj(f, datetime.datetime.now())
         assert len(W) > 15 and {"System operacyjny", "Zapora Windows"} <= {w[0] for w in W}
         print("ten komputer: %d kontroli, %d z UWAGA" % (len(W), sum(1 for w in W if w[2] == "UWAGA")))
